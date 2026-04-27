@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OEE Móvil</title>
+
+<style>
+body{margin:0;font-family:Arial;background:#0b1220;color:#e6eef8;padding:12px}
+.card{background:#0f1724;padding:12px;border-radius:12px;margin-bottom:10px}
+button{padding:10px;border:none;border-radius:10px;background:#ffcc00;font-weight:bold;margin:5px;width:100%}
+select,input{width:100%;padding:8px;border-radius:8px;border:none;margin:5px 0}
+.big{font-size:20px;font-weight:bold}
+</style>
+</head>
+
+<body>
+
+<h2>📱 OEE Móvil</h2>
+
+<div class="card">
+<label>Mes</label>
+<input type="month" id="mes">
+
+<label>Fecha</label>
+<input type="date" id="fecha">
+
+<label>Operador</label>
+<select id="op"></select>
+</div>
+
+<div class="card">
+<label>Escantillón</label>
+<input id="tipo">
+
+<label>Cantidad</label>
+<input type="number" id="cant">
+
+<button onclick="addProd()">➕ Producción</button>
+</div>
+
+<div class="card">
+<label>Minutos paro</label>
+<input type="number" id="paro">
+
+<button onclick="addStop()">⏱️ Paro</button>
+</div>
+
+<div class="card">
+<button onclick="addDefect()">❌ Pieza dañada</button>
+<button onclick="toggleClean()">🧹 Limpieza</button>
+</div>
+
+<div class="card">
+<div class="big">OEE: <span id="oee">0%</span></div>
+<div>Disp: <span id="disp">0%</span></div>
+<div>Perf: <span id="perf">0%</span></div>
+<div>Calidad: <span id="qual">0%</span></div>
+</div>
+
+<div class="card">
+<button onclick="exportMonth()">📤 Exportar mes</button>
+<button onclick="resetMonth()">🗑️ Reiniciar mes</button>
+</div>
+
+<script>
+
+const maquinas=["Jimena","Sergio","Estrella","Carol"];
+const TIEMPO_TURNO=480;
+
+const tiempos={
+42:2.94,998:2.53,997:2.14,43:2.96,999:1.70,41:1.92,47:0.99
+};
+
+let state={meses:{}};
+
+/* INIT */
+function init(){
+document.getElementById("op").innerHTML=
+maquinas.map((m,i)=>`<option value="${i}">${m}</option>`).join("");
+
+let hoy=new Date();
+fecha.value=hoy.toISOString().slice(0,10);
+mes.value=hoy.toISOString().slice(0,7);
+
+load();
+render();
+}
+
+/* STORAGE */
+function save(){localStorage.setItem("oee_movil",JSON.stringify(state))}
+function load(){
+let s=localStorage.getItem("oee_movil");
+if(s) state=JSON.parse(s);
+}
+
+/* HELPERS */
+function getMes(){return mes.value}
+function getFecha(){return fecha.value}
+function getIdx(){return +op.value}
+
+function ensure(){
+if(!state.meses[getMes()]) state.meses[getMes()]={};
+if(!state.meses[getMes()][getFecha()])
+state.meses[getMes()][getFecha()]=maquinas.map(()=>({prod:{},stops:[],damaged:0,clean:1}));
+}
+
+/* ACCIONES */
+function addProd(){
+ensure();
+let t=tipo.value;
+let c=+cant.value;
+
+if(!t || !c) return alert("Faltan datos");
+
+let rec=state.meses[getMes()][getFecha()][getIdx()];
+rec.prod[t]=(rec.prod[t]||0)+c;
+
+save();render();
+tipo.value="";cant.value="";
+}
+
+function addStop(){
+ensure();
+let m=+paro.value;
+if(!m) return alert("Ingresa minutos");
+
+let rec=state.meses[getMes()][getFecha()][getIdx()];
+rec.stops.push({min:m});
+
+save();render();
+paro.value="";
+}
+
+function addDefect(){
+ensure();
+state.meses[getMes()][getFecha()][getIdx()].damaged++;
+save();render();
+}
+
+function toggleClean(){
+ensure();
+let r=state.meses[getMes()][getFecha()][getIdx()];
+r.clean=r.clean?0:1;
+save();render();
+}
+
+/* OEE */
+function calc(rec){
+let stop=rec.stops.reduce((a,b)=>a+(b.min||0),0);
+let operating=TIEMPO_TURNO-stop;
+
+let ideal=0;
+Object.entries(rec.prod).forEach(([k,c])=>{
+ideal+=c*(tiempos[k]||0);
+});
+
+let disp=operating/TIEMPO_TURNO;
+let perf=ideal/operating||0;
+
+let total=Object.values(rec.prod).reduce((a,b)=>a+b,0);
+let good=total-rec.damaged;
+let qual=total?good/total:1;
+
+return {
+oee:(disp*perf*qual)*100,
+disp:disp*100,
+perf:perf*100,
+qual:qual*100
+};
+}
+
+/* RENDER */
+function render(){
+
+let mesData=state.meses[getMes()];
+if(!mesData || !mesData[getFecha()]){
+oee.textContent="0%";return;
+}
+
+let rec=mesData[getFecha()][getIdx()];
+let r=calc(rec);
+
+oee.textContent=r.oee.toFixed(1)+"%";
+disp.textContent=r.disp.toFixed(1)+"%";
+perf.textContent=r.perf.toFixed(1)+"%";
+qual.textContent=r.qual.toFixed(1)+"%";
+}
+
+/* EXPORT */
+function exportMonth(){
+let mesData=state.meses[getMes()];
+if(!mesData) return alert("Sin datos");
+
+let blob=new Blob([JSON.stringify({data:mesData})]);
+let a=document.createElement("a");
+a.href=URL.createObjectURL(blob);
+a.download="oee.json";
+a.click();
+}
+
+/* RESET */
+function resetMonth(){
+if(!confirm("Borrar mes?")) return;
+delete state.meses[getMes()];
+save();render();
+}
+
+init();
+
+</script>
+
+</body>
+</html>
